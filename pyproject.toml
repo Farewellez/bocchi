@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bocchi"
+dynamic = ["version"]
+description = "A silly personal CTF utility library for cryptography challenges"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+bocchi = "bocchi:_main"
+
+[tool.setuptools]
+py-modules = ["bocchi"]
+
+[tool.setuptools.dynamic]
+version = {attr = "bocchi.__version__"}
