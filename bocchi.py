@@ -23,8 +23,8 @@ from collections.abc import Sized as _Sized
 from typing import Generic as _Generic
 from typing import TypeVar as _TypeVar
 
-__all__ = ["banner", "solved", "render", "progress", "long_to_bytes", "bytes_to_long"]
-__version__ = "0.3.1"
+__all__ = ["banner", "solved", "render", "progress", "long_to_bytes", "bytes_to_long", "xor"]
+__version__ = "0.3.2"
 
 _T = _TypeVar("_T")
 
@@ -2238,6 +2238,72 @@ def bytes_to_long(data: bytes | bytearray | memoryview) -> int:
     """Convert big-endian bytes to a non-negative integer."""
     return int.from_bytes(data, "big")
 
+@_functools.lru_cache(maxsize=256)
+def _xor_byte_table(k: int) -> bytes:
+    """Cached 256-byte translation table for fast single-byte XOR."""
+    return bytes(i ^ k for i in range(256))
+
+
+def _to_xor_bytes(x: bytes | bytearray | memoryview | str | int) -> bytes:
+    if isinstance(x, bytes):
+        return x
+    if isinstance(x, (bytearray, memoryview)):
+        return bytes(x)
+    if isinstance(x, str):
+        return x.encode("utf-8")
+    if isinstance(x, int) and not isinstance(x, bool):
+        if x < 0:
+            raise ValueError("xor() cannot convert negative integer")
+        if x < 256:
+            return bytes((x,))
+        return long_to_bytes(x)
+    raise TypeError(f"unsupported type for xor(): {type(x).__name__}")
+
+
+def xor(*args: bytes | bytearray | memoryview | str | int, cut: str = "max") -> bytes:
+    """Fast pure-Python XOR supporting multiple inputs and repeating shorter keys.
+
+    Each argument may be bytes, bytearray, memoryview, str (UTF-8), or non-negative int.
+    Set cut='min' to truncate to the shortest input instead of repeating shorter inputs.
+    """
+    if not args:
+        return b""
+    if cut not in ("max", "min"):
+        raise ValueError("cut must be 'max' or 'min'")
+
+    items = [_to_xor_bytes(a) for a in args]
+    if len(items) == 1:
+        return items[0]
+
+    lengths = [len(b) for b in items]
+    if cut == "min":
+        n = min(lengths)
+    else:
+        if 0 in lengths:
+            raise ValueError("xor() cannot repeat an empty input when cut='max'")
+        n = max(lengths)
+    if n == 0:
+        return b""
+
+    # Fast path for single-byte XOR (e.g. brute-forcing 0..255 keys)
+    if len(items) == 2:
+        a, b = items
+        if len(a) == 1 and len(b) == n:
+            return b.translate(_xor_byte_table(a[0]))
+        if len(b) == 1 and len(a) == n:
+            return a.translate(_xor_byte_table(b[0]))
+
+    bo = _sys.byteorder
+    acc = 0
+    for b in items:
+        lb = len(b)
+        if lb < n:
+            q, r = divmod(n, lb)
+            b = b * q + b[:r]
+        elif lb > n:
+            b = b[:n]
+        acc ^= int.from_bytes(b, bo)
+    return acc.to_bytes(n, bo)
 
 def _main() -> None:
     import argparse
