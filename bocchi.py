@@ -26,7 +26,8 @@ from typing import TypeVar as _TypeVar
 __all__ = [
     "banner", "solved", "render", "progress", "long_to_bytes", 
     "bytes_to_long", "xor", "gcd", "egcd", "batch_gcd", "jacobi", 
-    "legendre", "tonelli_shanks", "sqrt_mod", "crt", "crt_pair"]
+    "legendre", "tonelli_shanks", "sqrt_mod", "crt", "crt_pair",
+    "check_sbox", "invert_sbox", "gf256_univariate_poly"]
 __version__ = "0.3.2"
 
 _T = _TypeVar("_T")
@@ -2577,6 +2578,583 @@ def crt(
         pairs = next_pairs
 
     return pairs[0]
+
+from dataclasses import dataclass, field
+from typing import Sequence
+
+# Standar FIPS-197 AES S-Box & Inverse S-Box
+AES_SBOX: tuple[int, ...] = (
+    0x63, 0x7C, 0x77, 0x7B, 0xF2, 0x6B, 0x6F, 0xC5, 0x30, 0x01, 0x67, 0x2B, 0xFE, 0xD7, 0xAB, 0x76,
+    0xCA, 0x82, 0xC9, 0x7D, 0xFA, 0x59, 0x47, 0xF0, 0xAD, 0xD4, 0xA2, 0xAF, 0x9C, 0xA4, 0x72, 0xC0,
+    0xB7, 0xFD, 0x93, 0x26, 0x36, 0x3F, 0xF7, 0xCC, 0x34, 0xA5, 0xE5, 0xF1, 0x71, 0xD8, 0x31, 0x15,
+    0x04, 0xC7, 0x23, 0xC3, 0x18, 0x96, 0x05, 0x9A, 0x07, 0x12, 0x80, 0xE2, 0xEB, 0x27, 0xB2, 0x75,
+    0x09, 0x83, 0x2C, 0x1A, 0x1B, 0x6E, 0x5A, 0xA0, 0x52, 0x3B, 0xD6, 0xB3, 0x29, 0xE3, 0x2F, 0x84,
+    0x53, 0xD1, 0x00, 0xED, 0x20, 0xFC, 0xB1, 0x5B, 0x6A, 0xCB, 0xBE, 0x39, 0x4A, 0x4C, 0x58, 0xCF,
+    0xD0, 0xEF, 0xAA, 0xFB, 0x43, 0x4D, 0x33, 0x85, 0x45, 0xF9, 0x02, 0x7F, 0x50, 0x3C, 0x9F, 0xA8,
+    0x51, 0xA3, 0x40, 0x8F, 0x92, 0x9D, 0x38, 0xF5, 0xBC, 0xB6, 0xDA, 0x21, 0x10, 0xFF, 0xF3, 0xD2,
+    0xCD, 0x0C, 0x13, 0xEC, 0x5F, 0x97, 0x44, 0x17, 0xC4, 0xA7, 0x7E, 0x3D, 0x64, 0x5D, 0x19, 0x73,
+    0x60, 0x81, 0x4F, 0xDC, 0x22, 0x2A, 0x90, 0x88, 0x46, 0xEE, 0xB8, 0x14, 0xDE, 0x5E, 0x0B, 0xDB,
+    0xE0, 0x32, 0x3A, 0x0A, 0x49, 0x06, 0x24, 0x5C, 0xC2, 0xD3, 0xAC, 0x62, 0x91, 0x95, 0xE4, 0x79,
+    0xE7, 0xC8, 0x37, 0x6D, 0x8D, 0xD5, 0x4E, 0xA9, 0x6C, 0x56, 0xF4, 0xEA, 0x65, 0x7A, 0xAE, 0x08,
+    0xBA, 0x78, 0x25, 0x2E, 0x1C, 0xA6, 0xB4, 0xC6, 0xE8, 0xDD, 0x74, 0x1F, 0x4B, 0xBD, 0x8B, 0x8A,
+    0x70, 0x3E, 0xB5, 0x66, 0x48, 0x03, 0xF6, 0x0E, 0x61, 0x35, 0x57, 0xB9, 0x86, 0xC1, 0x1D, 0x9E,
+    0xE1, 0xF8, 0x98, 0x11, 0x69, 0xD9, 0x8E, 0x94, 0x9B, 0x1E, 0x87, 0xE9, 0xCE, 0x55, 0x28, 0xDF,
+    0x8C, 0xA1, 0x89, 0x0D, 0xBF, 0xE6, 0x42, 0x68, 0x41, 0x99, 0x2D, 0x0F, 0xB0, 0x54, 0xBB, 0x16,
+)
+
+AES_INV_SBOX: tuple[int, ...] = (
+    0x52, 0x09, 0x6A, 0xD5, 0x30, 0x36, 0xA5, 0x38, 0xBF, 0x40, 0xA3, 0x9E, 0x81, 0xF3, 0xD7, 0xFB,
+    0x7C, 0xE3, 0x39, 0x82, 0x9B, 0x2F, 0xFF, 0x87, 0x34, 0x8E, 0x43, 0x44, 0xC4, 0xDE, 0xE9, 0xCB,
+    0x54, 0x7B, 0x94, 0x32, 0xA6, 0xC2, 0x23, 0x3D, 0xEE, 0x4C, 0x95, 0x0B, 0x42, 0xFA, 0xC3, 0x4E,
+    0x08, 0x2E, 0xA1, 0x66, 0x28, 0xD9, 0x24, 0xB2, 0x76, 0x5B, 0xA2, 0x49, 0x6D, 0x8B, 0xD1, 0x25,
+    0x72, 0xF8, 0xF6, 0x64, 0x86, 0x68, 0x98, 0x16, 0xD4, 0xA4, 0x5C, 0xCC, 0x5D, 0x65, 0xB6, 0x92,
+    0x6C, 0x70, 0x48, 0x50, 0xFD, 0xED, 0xB9, 0xDA, 0x5E, 0x15, 0x46, 0x57, 0xA7, 0x8D, 0x9D, 0x84,
+    0x90, 0xD8, 0xAB, 0x00, 0x8C, 0xBC, 0xD3, 0x0A, 0xF7, 0xE4, 0x58, 0x05, 0xB8, 0xB3, 0x45, 0x06,
+    0xD0, 0x2C, 0x1E, 0x8F, 0xCA, 0x3F, 0x0F, 0x02, 0xC1, 0xAF, 0xBD, 0x03, 0x01, 0x13, 0x8A, 0x6B,
+    0x3A, 0x91, 0x11, 0x41, 0x4F, 0x67, 0xDC, 0xEA, 0x97, 0xF2, 0xCF, 0xCE, 0xF0, 0xB4, 0xE6, 0x73,
+    0x96, 0xAC, 0x74, 0x22, 0xE7, 0xAD, 0x35, 0x85, 0xE2, 0xF9, 0x37, 0xE8, 0x1C, 0x75, 0xDF, 0x6E,
+    0x47, 0xF1, 0x1A, 0x71, 0x1D, 0x29, 0xC5, 0x89, 0x6F, 0xB7, 0x62, 0x0E, 0xAA, 0x18, 0xBE, 0x1B,
+    0xFC, 0x56, 0x3E, 0x4B, 0xC6, 0xD2, 0x79, 0x20, 0x9A, 0xDB, 0xC0, 0xFE, 0x78, 0xCD, 0x5A, 0xF4,
+    0x1F, 0xDD, 0xA8, 0x33, 0x88, 0x07, 0xC7, 0x31, 0xB1, 0x12, 0x10, 0x59, 0x27, 0x80, 0xEC, 0x5F,
+    0x60, 0x51, 0x7F, 0xA9, 0x19, 0xB5, 0x4A, 0x0D, 0x2D, 0xE5, 0x7A, 0x9F, 0x93, 0xC9, 0x9C, 0xEF,
+    0xA0, 0xE0, 0x3B, 0x4D, 0xAE, 0x2A, 0xF5, 0xB0, 0xC8, 0xEB, 0xBB, 0x3C, 0x83, 0x53, 0x99, 0x61,
+    0x17, 0x2B, 0x04, 0x7E, 0xBA, 0x77, 0xD6, 0x26, 0xE1, 0x69, 0x14, 0x63, 0x55, 0x21, 0x0C, 0x7D,
+)
+
+
+def _gf256_mul(a: int, b: int, poly: int = 0x11B) -> int:
+    res = 0
+    while b:
+        if b & 1:
+            res ^= a
+        a <<= 1
+        if a & 0x100:
+            a ^= poly
+        b >>= 1
+    return res
+
+
+def _build_gf256_tables() -> tuple[list[int], list[int]]:
+    """Tabel exp/log pada GF(2^8) mod x^8 + x^4 + x^3 + x + 1 dengan generator 0x03."""
+    exp_tbl = [0] * 512
+    log_tbl = [0] * 256
+    val = 1
+    for i in range(255):
+        exp_tbl[i] = val
+        exp_tbl[i + 255] = val
+        log_tbl[val] = i
+        val = _gf256_mul(val, 0x03)
+    return exp_tbl, log_tbl
+
+
+_GF256_EXP, _GF256_LOG = _build_gf256_tables()
+
+
+def invert_sbox(sbox: Sequence[int]) -> tuple[int, ...]:
+    """Menghitung invers dari S-box bijektif."""
+    n = len(sbox)
+    if len(set(sbox)) != n or min(sbox) < 0 or max(sbox) >= n:
+        raise ValueError("S-box tidak bijektif sehingga tidak memiliki invers unik.")
+    inv = [0] * n
+    for x, y in enumerate(sbox):
+        inv[y] = x
+    return tuple(inv)
+
+
+def gf256_univariate_poly(sbox: Sequence[int]) -> dict[int, int]:
+    """
+    Interpolasi polinomial univariat eksak P(x) = sum c_d x^d atas GF(2^8) (0x11b).
+    Mengembalikan dict {derajat: koefisien} untuk suku tak-nol.
+    """
+    if len(sbox) != 256:
+        raise ValueError("Interpolasi GF(2^8) hanya untuk S-box 8-bit (panjang 256).")
+
+    coeffs: dict[int, int] = {}
+    if sbox[0] != 0:
+        coeffs[0] = sbox[0]
+
+    # c_255 = sum_{x in GF(2^8)} S(x)
+    c255 = 0
+    for y in sbox:
+        c255 ^= y
+    if c255 != 0:
+        coeffs[255] = c255
+
+    # c_d = sum_{x in GF(2^8)*} S(x) * x^(255 - d), untuk 1 <= d <= 254
+    nz = [
+        (i, _GF256_LOG[y])
+        for i in range(255)
+        if (y := sbox[_GF256_EXP[i]]) != 0
+    ]
+    for d in range(1, 255):
+        inv_d = 255 - d
+        acc = 0
+        for i, ly in nz:
+            acc ^= _GF256_EXP[ly + (i * inv_d) % 255]
+        if acc != 0:
+            coeffs[d] = acc
+    return coeffs
+
+
+def _is_affine(sbox: Sequence[int], n: int) -> bool:
+    """Menguji apakah S(x) = A*x ^ c atas F_2 dalam O(2^n)."""
+    size = len(sbox)
+    c = sbox[0]
+    expected = [c] * size
+    for i in range(n):
+        step = 1 << i
+        basis_i = sbox[step] ^ c
+        for x in range(step):
+            expected[x | step] = expected[x] ^ basis_i
+    return all(a == b for a, b in zip(sbox, expected))
+
+
+@dataclass
+class Vulnerability:
+    severity: str       # "CRITICAL", "HIGH", "MEDIUM", "INFO"
+    category: str
+    detail: str
+    attack_hint: str
+
+
+@dataclass
+class SBoxReport:
+    in_bits: int
+    out_bits: int
+    standard_status: str                 # AES_STANDARD / AES_INV_STANDARD / AES_MODIFIED / CUSTOM
+    bijective: bool
+    is_identity: bool
+    is_affine: bool
+    is_involution: bool
+    ddt_max: int                         # Differential uniformity (delta)
+    ddt_max_prob: float
+    top_differentials: list[tuple[int, int, int]]  # (count, dx, dy)
+    nonlinearity: int                    # NL(S)
+    lat_max_walsh: int
+    lat_max_bias: float
+    top_linear_masks: list[tuple[int, int, int]]   # (|W|, a, b)
+    alg_deg_min_component: int
+    alg_deg_max: int
+    min_deg_mask: int
+    sac_max_dev: float
+    fixed_points: list[int]
+    opposite_fixed_points: list[int]
+    cycle_lengths: list[int]
+    univariate_deg: int | None = None    # Hanya untuk 8x8 GF(2^8)
+    univariate_terms: int | None = None
+    aes_diff_indices: list[int] = field(default_factory=list)
+    vulnerabilities: list[Vulnerability] = field(default_factory=list)
+
+    @property
+    def is_safe(self) -> bool:
+        return not any(v.severity in ("CRITICAL", "HIGH") for v in self.vulnerabilities)
+
+    def summary(self) -> str:
+        verdict = "AMAN / KUAT" if self.is_safe else "RENTAN"
+        lines = [
+            f"=== S-Box Analysis ({self.in_bits}x{self.out_bits}-bit) ===",
+            f"Status       : {verdict} [{self.standard_status}]",
+            f"Bijective    : {self.bijective} | Affine: {self.is_affine} | Involution: {self.is_involution}",
+            f"DDT (delta)  : {self.ddt_max} (max prob = {self.ddt_max_prob:.6f})",
+            f"LAT / NL     : NL = {self.nonlinearity} | max |W| = {self.lat_max_walsh} (bias = {self.lat_max_bias:.6f})",
+            f"Alg. Deg F2  : min_comp = {self.alg_deg_min_component}, max = {self.alg_deg_max}",
+            f"SAC max dev  : {self.sac_max_dev:.6f} (ideal 0.0, AES <= 0.0625)",
+            f"Fixed Points : {len(self.fixed_points)} | Opp. Fixed Points: {len(self.opposite_fixed_points)}",
+        ]
+        if self.univariate_deg is not None:
+            lines.append(
+                f"GF(2^8) Poly : deg = {self.univariate_deg}, non-zero terms = {self.univariate_terms}"
+            )
+        if self.cycle_lengths:
+            lines.append(f"Cycle Lengths: {self.cycle_lengths}")
+
+        if self.vulnerabilities:
+            lines.append("\n--- Temuan & Kerentanan ---")
+            for v in self.vulnerabilities:
+                lines.append(f"[{v.severity}] {v.category}")
+                lines.append(f"  Detail : {v.detail}")
+                lines.append(f"  Serang : {v.attack_hint}")
+        else:
+            lines.append("\nTidak ditemukan kerentanan struktural maupun kriptanalitik.")
+        return "\n".join(lines)
+
+
+def check_sbox(
+    sbox: Sequence[int],
+    inv_sbox: Sequence[int] | None = None,
+    out_bits: int | None = None,
+    verbose: bool = True,
+) -> SBoxReport:
+    """
+    Menganalisis keamanan S-box (default 8x8 seperti AES, juga mendukung n x m bit)
+    dan mendeteksi jenis kerentanan kriptografi yang umum pada soal CTF.
+    """
+    size = len(sbox)
+    if size < 4 or (size & (size - 1)) != 0:
+        raise ValueError("Panjang S-box harus pangkat 2 minimal 4 (mis. 16 atau 256).")
+    if min(sbox) < 0:
+        raise ValueError("Elemen S-box tidak boleh negatif.")
+
+    n = size.bit_length() - 1
+    max_val = max(sbox)
+    m = out_bits if out_bits is not None else max(n, max_val.bit_length())
+    out_size = 1 << m
+    if max_val >= out_size:
+        raise ValueError(f"Nilai maksimum {max_val} melebihi kapasitas out_bits={m}.")
+
+    vulns: list[Vulnerability] = []
+
+    # 1. Identifikasi terhadap standar AES
+    standard_status = "CUSTOM"
+    aes_diff_indices: list[int] = []
+    if n == 8 and m == 8:
+        t_sbox = tuple(sbox)
+        if t_sbox == AES_SBOX:
+            standard_status = "AES_STANDARD"
+        elif t_sbox == AES_INV_SBOX:
+            standard_status = "AES_INV_STANDARD"
+        else:
+            diff_fwd = [i for i in range(256) if t_sbox[i] != AES_SBOX[i]]
+            diff_inv = [i for i in range(256) if t_sbox[i] != AES_INV_SBOX[i]]
+            best_diff, ref_name = (
+                (diff_fwd, "AES_SBOX") if len(diff_fwd) <= len(diff_inv) else (diff_inv, "AES_INV_SBOX")
+            )
+            if len(best_diff) <= 32:
+                standard_status = "AES_MODIFIED"
+                aes_diff_indices = best_diff
+                vulns.append(
+                    Vulnerability(
+                        severity="MEDIUM",
+                        category="Tampered / Modified Standard AES S-Box",
+                        detail=f"Berbeda pada {len(best_diff)} indeks dari {ref_name}: {best_diff[:16]}",
+                        attack_hint="Periksa apakah modifikasi disengaja sebagai backdoor (bias DDT/LAT lokal atau kolisi).",
+                    )
+                )
+
+    # 2. Cek bijektivitas, invers, dan bit degenerat
+    unique_vals = set(sbox)
+    bijective = (n == m) and (len(unique_vals) == size)
+    is_identity = (n == m) and all(y == x for x, y in enumerate(sbox))
+    is_involution = bijective and all(sbox[sbox[x]] == x for x in range(size))
+
+    if inv_sbox is not None:
+        if len(inv_sbox) != out_size or not all(inv_sbox[y] == x for x, y in enumerate(sbox)):
+            vulns.append(
+                Vulnerability(
+                    severity="CRITICAL",
+                    category="Inverse S-Box Mismatch",
+                    detail="inv_sbox[sbox[x]] != x pada satu atau lebih indeks.",
+                    attack_hint="Fungsi dekripsi tidak konsisten dengan enkripsi; cek kemungkinan bug implementasi di chall.",
+                )
+            )
+
+    if not bijective and n == m:
+        missing = size - len(unique_vals)
+        vulns.append(
+            Vulnerability(
+                severity="CRITICAL",
+                category="Non-Bijective S-Box (Collision)",
+                detail=f"Hanya menghasilkan {len(unique_vals)}/{size} nilai unik ({missing} nilai hilang).",
+                attack_hint="Entropi menyusut tiap ronde; banyak plaintext memetakan ke ciphertext sama / tidak invertibel.",
+            )
+        )
+
+    or_all = 0
+    and_all = out_size - 1
+    for y in sbox:
+        or_all |= y
+        and_all &= y
+    const_bits = [j for j in range(m) if not ((or_all >> j) & 1) or ((and_all >> j) & 1)]
+    if const_bits:
+        vulns.append(
+            Vulnerability(
+                severity="CRITICAL",
+                category="Constant Output Bit(s)",
+                detail=f"Bit output konstan pada posisi: {const_bits}.",
+                attack_hint="Output selalu tetap 0 atau 1 pada bit tersebut; eliminasi langsung ruang state/kunci.",
+            )
+        )
+
+    # 3. Cek afine penuh & identitas
+    is_affine = _is_affine(sbox, n)
+    if is_identity:
+        vulns.append(
+            Vulnerability(
+                severity="CRITICAL",
+                category="Identity S-Box (No Confusion)",
+                detail="S(x) = x untuk seluruh input.",
+                attack_hint="Seluruh cipher menjadi transformasi linear di F_2; pulihkan kunci via Gaussian elimination.",
+            )
+        )
+    elif is_affine:
+        vulns.append(
+            Vulnerability(
+                severity="CRITICAL",
+                category="Fully Affine / Linear S-Box",
+                detail=f"S(x) = A*x ^ 0x{sbox[0]:02x} atas F_2 (derajat aljabar <= 1).",
+                attack_hint="Seluruh ronde SPN tereduksi menjadi satu sistem linear C = M*P ^ N*K ^ c; pecahkan via Gaussian elimination.",
+            )
+        )
+
+    # 4. DDT (Differential Uniformity)
+    ddt_max = 0
+    top_diffs: list[tuple[int, int, int]] = []
+    for dx in range(1, size):
+        counts = [0] * out_size
+        for x in range(size):
+            counts[sbox[x] ^ sbox[x ^ dx]] += 1
+        local_max = max(counts)
+        if local_max > ddt_max:
+            ddt_max = local_max
+            top_diffs = [(local_max, dx, dy) for dy, c in enumerate(counts) if c == local_max][:5]
+        elif local_max == ddt_max and len(top_diffs) < 5:
+            for dy, c in enumerate(counts):
+                if c == local_max and len(top_diffs) < 5:
+                    top_diffs.append((local_max, dx, dy))
+    ddt_max_prob = ddt_max / size
+
+    if ddt_max == size and not is_affine:
+        vulns.append(
+            Vulnerability(
+                severity="CRITICAL",
+                category="Probability-1 Differential (Linear Structure)",
+                detail=f"Terdapat diferensial deterministik (prob 1.0): {[(hex(dx), hex(dy)) for _, dx, dy in top_diffs[:3]]}.",
+                attack_hint="Gunakan Differential Cryptanalysis dengan trail deterministik untuk menembus banyak ronde.",
+            )
+        )
+    elif not is_affine:
+        # Threshold disesuaikan ukuran blok (AES 8-bit: delta=4; random 8-bit: ~10-12; optimal 4-bit: delta=4)
+        high_ddt = (n >= 8 and ddt_max >= 16) or (n < 8 and ddt_max_prob >= 0.5)
+        med_ddt = (n >= 8 and 8 <= ddt_max < 16) or (n < 8 and ddt_max_prob >= 0.375)
+        if high_ddt:
+            vulns.append(
+                Vulnerability(
+                    severity="HIGH",
+                    category="Weak Differential Uniformity",
+                    detail=f"delta = {ddt_max} (prob = {ddt_max_prob:.4f}), contoh (dx, dy): "
+                           f"{[(hex(dx), hex(dy)) for _, dx, dy in top_diffs[:3]]}.",
+                    attack_hint="Rentan Differential Cryptanalysis; bangun differential trail dari pasangan (dx, dy) terkuat.",
+                )
+            )
+        elif med_ddt:
+            vulns.append(
+                Vulnerability(
+                    severity="MEDIUM",
+                    category="Sub-optimal Differential Uniformity",
+                    detail=f"delta = {ddt_max} (prob = {ddt_max_prob:.4f}, standar AES = 4).",
+                    attack_hint="Umum pada S-box acak (random permutation 8-bit biasanya delta ~10-12); periksa apakah jumlah ronde dikurangi.",
+                )
+            )
+
+    # 5. LAT & Nonlinearity (Fast Walsh-Hadamard Transform)
+    max_walsh = 0
+    top_lat: list[tuple[int, int, int]] = []
+    for b in range(1, out_size):
+        arr = [1 - 2 * ((b & y).bit_count() & 1) for y in sbox]
+        h = 1
+        while h < size:
+            step = h << 1
+            for i in range(0, size, step):
+                for j in range(i, i + h):
+                    u = arr[j]
+                    v = arr[j + h]
+                    arr[j] = u + v
+                    arr[j + h] = u - v
+            h = step
+
+        for a, w in enumerate(arr):
+            aw = abs(w)
+            if aw > max_walsh:
+                max_walsh = aw
+                top_lat = [(aw, a, b)]
+            elif aw == max_walsh and len(top_lat) < 5:
+                top_lat.append((aw, a, b))
+
+    nonlinearity = (size >> 1) - (max_walsh >> 1)
+    lat_max_bias = max_walsh / (2 * size)
+
+    if not is_affine:
+        if nonlinearity == 0:
+            vulns.append(
+                Vulnerability(
+                    severity="CRITICAL",
+                    category="Exact Affine Component (NL = 0)",
+                    detail=f"Terdapat mask (a, b) dengan korelasi 100%: {[(hex(a), hex(b)) for _, a, b in top_lat[:3]]}.",
+                    attack_hint="Kombinasi linear <b, S(x)> persis sama dengan <a, x> ^ c; eksploitable via Linear Cryptanalysis eksak.",
+                )
+            )
+        elif (n == 8 and nonlinearity < 92) or (n != 8 and lat_max_bias >= 0.25):
+            vulns.append(
+                Vulnerability(
+                    severity="HIGH",
+                    category="Low Nonlinearity (High Linear Bias)",
+                    detail=f"NL = {nonlinearity}, bias = {lat_max_bias:.4f}, top (a, b): "
+                           f"{[(hex(a), hex(b)) for _, a, b in top_lat[:3]]}.",
+                    attack_hint="Rentan Linear Cryptanalysis (Matsui); kumpulkan pasangan (P, C) sebesar O(bias^-2).",
+                )
+            )
+        elif n == 8 and nonlinearity < 104:
+            vulns.append(
+                Vulnerability(
+                    severity="MEDIUM",
+                    category="Sub-optimal Nonlinearity",
+                    detail=f"NL = {nonlinearity} (standar AES = 112, random permutation 8-bit ~94-98).",
+                    attack_hint="Perlu dicek bersama jumlah ronde; biasanya menandakan S-box random bukan konstruksi invers GF(2^8).",
+                )
+            )
+
+    # 6. Derajat Aljabar atas F_2 (Fast Mobius Transform)
+    anf = list(sbox)
+    for i in range(n):
+        step = 1 << i
+        for mask in range(size):
+            if mask & step:
+                anf[mask] ^= anf[mask ^ step]
+
+    by_deg: list[list[int]] = [[] for _ in range(n + 1)]
+    for u, coeff in enumerate(anf):
+        if coeff:
+            by_deg[u.bit_count()].append(coeff)
+
+    alg_deg_max = max((d for d in range(n + 1) if by_deg[d]), default=0)
+    alg_deg_min = n
+    min_deg_mask = 1
+    for b in range(1, out_size):
+        deg_b = 0
+        for d in range(n, 0, -1):
+            if any(((c & b).bit_count() & 1) for c in by_deg[d]):
+                deg_b = d
+                break
+        if deg_b < alg_deg_min:
+            alg_deg_min = deg_b
+            min_deg_mask = b
+
+    if not is_affine and ((n >= 8 and alg_deg_min <= 3) or (4 <= n < 8 and alg_deg_min <= 1)):
+        vulns.append(
+            Vulnerability(
+                severity="HIGH",
+                category="Low Algebraic Degree over F_2",
+                detail=f"Derajat minimum komponen = {alg_deg_min} (mask b = 0x{min_deg_mask:02x}), maksimum = {alg_deg_max}.",
+                attack_hint="Rentan Higher-Order Differential, Cube Attack, atau Algebraic Attack (linearization / Groebner basis).",
+            )
+        )
+
+    # 7. Interpolasi Polinomial Univariat atas GF(2^8)
+    uni_deg: int | None = None
+    uni_terms: int | None = None
+    if n == 8 and m == 8:
+        uni_poly = gf256_univariate_poly(sbox)
+        uni_terms = len(uni_poly)
+        uni_deg = max(uni_poly.keys(), default=0)
+        if not is_affine and (uni_deg <= 16 or uni_terms <= 3):
+            vulns.append(
+                Vulnerability(
+                    severity="HIGH",
+                    category="Low-Degree or Sparse GF(2^8) Polynomial",
+                    detail=f"Polinomial univariat atas GF(2^8) berderajat {uni_deg} dengan hanya {uni_terms} suku tak-nol.",
+                    attack_hint="Rentan Interpolation Attack (Jakobsen-Knudsen), mis. S(x) = x^-1 tanpa affine transform atau power map x^d.",
+                )
+            )
+
+    # 8. SAC & Unused Input Bits
+    sac_max_dev = 0.0
+    unused_in_bits: list[int] = []
+    for i in range(n):
+        bit_i = 1 << i
+        changed_any = False
+        bit_counts = [0] * m
+        for x in range(size):
+            diff = sbox[x] ^ sbox[x ^ bit_i]
+            if diff:
+                changed_any = True
+                for j in range(m):
+                    if (diff >> j) & 1:
+                        bit_counts[j] += 1
+        if not changed_any:
+            unused_in_bits.append(i)
+        for c in bit_counts:
+            dev = abs(c / size - 0.5)
+            if dev > sac_max_dev:
+                sac_max_dev = dev
+
+    if unused_in_bits:
+        vulns.append(
+            Vulnerability(
+                severity="CRITICAL",
+                category="Unused Input Bit(s)",
+                detail=f"Bit input tidak memengaruhi output sama sekali: {unused_in_bits}.",
+                attack_hint="Bit kunci yang masuk ke posisi input tersebut menjadi tidak relevan / bebas ditebak.",
+            )
+        )
+    elif not is_affine and sac_max_dev >= 0.25:
+        vulns.append(
+            Vulnerability(
+                severity="MEDIUM",
+                category="Weak Strict Avalanche Criterion (SAC)",
+                detail=f"Deviasi SAC maksimum = {sac_max_dev:.4f} (ideal 0.0, AES <= 0.0625).",
+                attack_hint="Difusi bit lemah; korelasi tinggi antara bit input dan bit output tertentu.",
+            )
+        )
+
+    # 9. Fixed Points, Opposite Fixed Points, dan Siklus
+    mask_all = size - 1
+    fixed_points = [x for x, y in enumerate(sbox) if y == x] if n == m else []
+    opp_fixed_points = [x for x, y in enumerate(sbox) if y == (x ^ mask_all)] if n == m else []
+
+    if len(fixed_points) >= max(4, size // 32) and not is_identity:
+        vulns.append(
+            Vulnerability(
+                severity="MEDIUM",
+                category="Excessive Fixed Points",
+                detail=f"Ditemukan {len(fixed_points)} fixed points (S(x) = x): {[hex(x) for x in fixed_points[:8]]}.",
+                attack_hint="Cek potensi invariant subspace / fixed-point propagation jika key schedule lemah.",
+            )
+        )
+
+    cycle_lengths: list[int] = []
+    if bijective:
+        visited = [False] * size
+        for x in range(size):
+            if not visited[x]:
+                cur = x
+                length = 0
+                while not visited[cur]:
+                    visited[cur] = True
+                    cur = sbox[cur]
+                    length += 1
+                cycle_lengths.append(length)
+        cycle_lengths.sort(reverse=True)
+
+    report = SBoxReport(
+        in_bits=n,
+        out_bits=m,
+        standard_status=standard_status,
+        bijective=bijective,
+        is_identity=is_identity,
+        is_affine=is_affine,
+        is_involution=is_involution,
+        ddt_max=ddt_max,
+        ddt_max_prob=ddt_max_prob,
+        top_differentials=top_diffs,
+        nonlinearity=nonlinearity,
+        lat_max_walsh=max_walsh,
+        lat_max_bias=lat_max_bias,
+        top_linear_masks=top_lat,
+        alg_deg_min_component=alg_deg_min,
+        alg_deg_max=alg_deg_max,
+        min_deg_mask=min_deg_mask,
+        sac_max_dev=sac_max_dev,
+        fixed_points=fixed_points,
+        opposite_fixed_points=opp_fixed_points,
+        cycle_lengths=cycle_lengths,
+        univariate_deg=uni_deg,
+        univariate_terms=uni_terms,
+        aes_diff_indices=aes_diff_indices,
+        vulnerabilities=vulns,
+    )
+    if verbose:
+        print(report.summary())
+    return report
 
 def _main() -> None:
     import argparse
