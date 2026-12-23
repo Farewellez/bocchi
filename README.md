@@ -1,15 +1,14 @@
-# bocchi
-<img width="735" height="893" alt="image" src="https://github.com/user-attachments/assets/b73072e2-4b03-4978-8662-ec8ea26db0ff" />
-
-
-A silly, zero-dependency Python utility library for CTF challenges — mainly built around the tools, helpers, and terminal quality-of-life stuff I frequently use in **Cryptography** challenges.
-
-Inspired by the personal one-liner solver workflow popularized by `from wrth import *` (Wrth).
+<div align="center">
+  <h1>bocchi</h1>
+  <p>A silly, zero-dependency Python utility library for CTF challenges.</p>
+  <img width="420" alt="bocchi demo" src="https://github.com/user-attachments/assets/b73072e2-4b03-4978-8662-ec8ea26db0ff" />
+</div>
 
 ## Features
 
 - **Zero dependencies** — pure Python standard library (`>= 3.10`).
-- **Crypto helpers** — `long_to_bytes(n, blocksize=0)` (drop-in compatible with `Crypto.Util.number.long_to_bytes`) and `bytes_to_long(data)`.
+- **Bytes & bitwise helpers** — `long_to_bytes(n, blocksize=0)` (drop-in compatible with `Crypto.Util.number.long_to_bytes`), `bytes_to_long(data)`, and fast multi-argument `xor` supporting `bytes`, `bytearray`, `memoryview`, `str`, and `int`.
+- **Number theory & modular arithmetic** — `gcd`, `egcd` (minimal Bézout coefficients), `batch_gcd` (Bernstein's Product/Remainder Tree), `jacobi`, `legendre`, and `tonelli_shanks` / `sqrt_mod` (with fast paths for $p \equiv 3 \pmod 4$ and $p \equiv 5 \pmod 8$).
 - **Live speech-bubble progress bar (`progress`)** — `tqdm`-style iterable & context manager with ETA, iteration speed, optional postfix, and character expressions that change as progress climbs (`0–30%` panic, `31–80%` focus, `81–100%` hyped).
 - **`pwntools`-friendly** — automatically unwraps `pwnlib.term`'s stdout wrapper so ANSI cursor redraws work cleanly alongside `from pwn import *` without needing `PWNLIB_NOTERM=1`.
 - **Colored ASCII celebration banners (`solved`, `banner`, `render`)** — 24-bit truecolor terminal portraits (`bocchi`, `yoimiya`, `kurumi`) with a clean, copyable `Flag:` line.
@@ -43,6 +42,24 @@ for i in progress(range(100), desc="solving", clear=True):
 
 flag = long_to_bytes(recovered_int)
 solved(flag)
+```
+
+### Crypto & Number Theory Helpers
+
+```python
+from bocchi import xor, gcd, egcd, batch_gcd, legendre, sqrt_mod
+
+# Fast XOR (bytes, str, int, multi-argument)
+pt = xor(ct, 0x42)
+
+# GCD, minimal Bézout coefficients, and Batch GCD
+g = gcd(24, 36, 60)
+g, u, v = egcd(81, 57)          # (3, -7, 10)
+factors = batch_gcd(moduli)     # shared-prime RSA check
+
+# Quadratic residues & modular square roots
+if legendre(6, 29) == 1:
+    r = sqrt_mod(6, 29)         # 8 (smallest root, or None)
 ```
 
 ### Manual Progress & Optional Postfix
@@ -95,7 +112,11 @@ bocchi --list
 
 ## Roadmap
 
-This is a growing personal toolkit for CTF crypto solves — planned additions include common number theory / modular arithmetic helpers, connection wrappers, and multi-expression progress sprites for `yoimiya` and `kurumi`.
+- [x] Fast `xor`, `long_to_bytes` / `bytes_to_long`
+- [x] `gcd`, `egcd`, `batch_gcd`, `jacobi`, `legendre`, `tonelli_shanks` / `sqrt_mod`
+- [ ] Chinese Remainder Theorem (`crt`) & integer $k$-th root helpers
+- [ ] Connection wrappers for remote CTF challenges
+- [ ] Multi-expression progress sprites for `yoimiya` and `kurumi`
 
 ## Credits & Disclaimer
 
