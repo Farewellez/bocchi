@@ -23,7 +23,7 @@ from collections.abc import Sized as _Sized
 from typing import Generic as _Generic
 from typing import TypeVar as _TypeVar
 
-__all__ = ["banner", "solved", "render", "progress", "long_to_bytes", "bytes_to_long", "xor", "gcd", "egcd", "batch_gcd"]
+__all__ = ["banner", "solved", "render", "progress", "long_to_bytes", "bytes_to_long", "xor", "gcd", "egcd", "batch_gcd", "jacobi", "legendre", "tonelli_shanks", "sqrt_mod"]
 __version__ = "0.3.2"
 
 _T = _TypeVar("_T")
@@ -2383,6 +2383,121 @@ def batch_gcd(nums) -> list[int]:
 
     return [math.gcd(r // x, x) for r, x in zip(rem, vals)]
 
+
+def jacobi(a: int, n: int) -> int:
+    """Hitung simbol Jacobi (a / n) untuk bilangan ganjil n > 0."""
+    if n <= 0 or (n & 1) == 0:
+        raise ValueError("n harus bilangan bulat ganjil positif")
+    a %= n
+    res = 1
+    while a:
+        tz = (a & -a).bit_length() - 1
+        if tz:
+            a >>= tz
+            if (tz & 1) and (n & 7) in (3, 5):
+                res = -res
+        a, n = n, a
+        if (a & 3) == 3 and (n & 3) == 3:
+            res = -res
+        a %= n
+    return res if n == 1 else 0
+
+
+def legendre(a: int, p: int) -> int:
+    """Hitung simbol Legendre (a / p) untuk bilangan prima ganjil p."""
+    if p < 3 or (p & 1) == 0:
+        raise ValueError("p harus bilangan prima ganjil")
+    return jacobi(a, p)
+
+
+def tonelli_shanks(n: int, p: int) -> int | None:
+    """Cari akar kuadrat modular r sehingga r^2 == n (mod p) untuk p prima.
+
+    Mengembalikan akar terkecil (0 <= r <= p // 2), atau None jika tidak ada.
+    Akar pasangannya (jika r != 0 dan p > 2) adalah p - r.
+    """
+    if p < 2:
+        raise ValueError("p harus bilangan prima")
+    n %= p
+    if n == 0:
+        return 0
+    if p == 2:
+        return n
+    if (p & 1) == 0:
+        raise ValueError("p harus bilangan prima")
+
+    # Jalur cepat 1: p == 3 (mod 4) -> 1 pow()
+    if (p & 3) == 3:
+        r = pow(n, (p + 1) >> 2, p)
+        if (r * r) % p != n:
+            return None
+        return r if r <= p - r else p - r
+
+    # Jalur cepat 2: p == 5 (mod 8) -> Atkin, 1 pow()
+    if (p & 7) == 5:
+        n2 = n << 1
+        if n2 >= p:
+            n2 -= p
+        v = pow(n2, (p - 5) >> 3, p)
+        i = (n2 * ((v * v) % p)) % p
+        r = (n * ((v * (i - 1)) % p)) % p
+        if (r * r) % p != n:
+            return None
+        return r if r <= p - r else p - r
+
+    # Kasus umum: p == 1 (mod 8) -> Tonelli-Shanks
+    q = p - 1
+    s = (q & -q).bit_length() - 1
+    q >>= s
+
+    # Satu pow() untuk mendapatkan r dan t sekaligus
+    x = pow(n, (q - 1) >> 1, p)
+    r = (n * x) % p
+    t = (r * x) % p
+
+    if t == 1:
+        return r if r <= p - r else p - r
+
+    # Verifikasi QR cepat dari t (cukup s - 1 kali pengkuadratan)
+    chk = t
+    for _ in range(s - 1):
+        chk = (chk * chk) % p
+    if chk != 1:
+        return None
+
+    # Cari non-residue z via Jacobi (mulai 3 karena 2 selalu QR saat p == 1 mod 8)
+    z = 3
+    while jacobi(z, p) != -1:
+        z += 1
+        if z == p:
+            raise ValueError("p bukan bilangan prima")
+
+    m = s
+    c = pow(z, q, p)
+
+    while t != 1:
+        i = 1
+        tmp = (t * t) % p
+        while tmp != 1:
+            tmp = (tmp * tmp) % p
+            i += 1
+            if i == m:
+                raise ValueError("p bukan bilangan prima")
+
+        b = c
+        for _ in range(m - i - 1):
+            b = (b * b) % p
+        m = i
+        c = (b * b) % p
+        t = (t * c) % p
+        r = (r * b) % p
+
+    return r if r <= p - r else p - r
+
+
+sqrt_mod = tonelli_shanks
+
+
 def _main() -> None:
     import argparse
 
@@ -2455,7 +2570,6 @@ def _main() -> None:
         color=parsed.color,
         message=message,
     )
-
 
 if __name__ == "__main__":
     _main()
