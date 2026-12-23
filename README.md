@@ -1,4 +1,6 @@
 # bocchi
+<img width="735" height="893" alt="image" src="https://github.com/user-attachments/assets/b73072e2-4b03-4978-8662-ec8ea26db0ff" />
+
 
 A silly, zero-dependency Python utility library for CTF challenges — mainly built around the tools, helpers, and terminal quality-of-life stuff I frequently use in **Cryptography** challenges.
 
