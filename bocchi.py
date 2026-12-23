@@ -23,7 +23,7 @@ from collections.abc import Sized as _Sized
 from typing import Generic as _Generic
 from typing import TypeVar as _TypeVar
 
-__all__ = ["banner", "solved", "render", "progress", "long_to_bytes", "bytes_to_long", "xor"]
+__all__ = ["banner", "solved", "render", "progress", "long_to_bytes", "bytes_to_long", "xor", "gcd", "egcd", "batch_gcd"]
 __version__ = "0.3.2"
 
 _T = _TypeVar("_T")
@@ -2233,7 +2233,6 @@ def long_to_bytes(n: int, blocksize: int = 0) -> bytes:
             length += blocksize - rem
     return n.to_bytes(length, "big")
 
-
 def bytes_to_long(data: bytes | bytearray | memoryview) -> int:
     """Convert big-endian bytes to a non-negative integer."""
     return int.from_bytes(data, "big")
@@ -2304,6 +2303,85 @@ def xor(*args: bytes | bytearray | memoryview | str | int, cut: str = "max") -> 
             b = b[:n]
         acc ^= int.from_bytes(b, bo)
     return acc.to_bytes(n, bo)
+
+import math
+
+# Langsung bind ke fungsi C bawaan (tanpa overhead wrapper Python).
+# Mendukung 2+ argumen sekaligus di Python 3.9+: gcd(a, b, c, ...)
+gcd = math.gcd
+
+
+def egcd(a: int, b: int) -> tuple[int, int, int]:
+    """Extended GCD cepat memakai math.gcd & pow() di level C.
+
+    Mengembalikan (g, u, v) dengan g >= 0 sehingga a * u + b * v == g,
+    dengan pasangan koefisien Bézout minimal (setara Extended Euclid standar).
+    """
+    if a == 0:
+        return (abs(b), 0, -1 if b < 0 else (1 if b > 0 else 0))
+    if b == 0:
+        return (abs(a), -1 if a < 0 else 1, 0)
+
+    g = math.gcd(a, b)
+    if g != 1:
+        a //= g
+        b //= g
+
+    if b == 1 or b == -1:
+        return (g, 0, b)
+
+    b_abs = abs(b)
+    u = pow(a, -1, b_abs)
+    if (u << 1) > b_abs or (b_abs == 2 and a < 0):
+        u -= b_abs
+    v = (1 - a * u) // b
+    return (g, u, v)
+
+
+def batch_gcd(nums) -> list[int]:
+    """Bernstein's Batch GCD (Product Tree + Remainder Tree).
+
+    Untuk setiap n_i di nums, mengembalikan gcd(n_i, prod_{j != i} n_j).
+    Efektif untuk mencari faktor prima yang sama di banyak modulus RSA.
+    Elemen bernilai 0 diabaikan dari pohon produk dan menghasilkan 0.
+    """
+    vals = [abs(x) for x in nums]
+    n = len(vals)
+    if n == 0:
+        return []
+    if n == 1:
+        return [0 if vals[0] == 0 else 1]
+
+    if 0 in vals:
+        out = [0] * n
+        nz_idx = [i for i, v in enumerate(vals) if v != 0]
+        if nz_idx:
+            sub = batch_gcd([vals[i] for i in nz_idx])
+            for idx, g in zip(nz_idx, sub):
+                out[idx] = g
+        return out
+
+    # 1. Product Tree
+    prods = [vals]
+    while len(prods[-1]) > 1:
+        lvl = prods[-1]
+        nxt = [lvl[i] * lvl[i + 1] for i in range(0, len(lvl) - 1, 2)]
+        if len(lvl) & 1:
+            nxt.append(lvl[-1])
+        prods.append(nxt)
+
+    # 2. Remainder Tree
+    rem = prods.pop()
+    while prods:
+        lvl = prods.pop()
+        last = len(lvl) - 1
+        is_odd = len(lvl) & 1
+        rem = [
+            rem[i >> 1] if (is_odd and i == last) else rem[i >> 1] % (x * x)
+            for i, x in enumerate(lvl)
+        ]
+
+    return [math.gcd(r // x, x) for r, x in zip(rem, vals)]
 
 def _main() -> None:
     import argparse
