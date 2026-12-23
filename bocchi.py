@@ -23,7 +23,10 @@ from collections.abc import Sized as _Sized
 from typing import Generic as _Generic
 from typing import TypeVar as _TypeVar
 
-__all__ = ["banner", "solved", "render", "progress", "long_to_bytes", "bytes_to_long", "xor", "gcd", "egcd", "batch_gcd", "jacobi", "legendre", "tonelli_shanks", "sqrt_mod"]
+__all__ = [
+    "banner", "solved", "render", "progress", "long_to_bytes", 
+    "bytes_to_long", "xor", "gcd", "egcd", "batch_gcd", "jacobi", 
+    "legendre", "tonelli_shanks", "sqrt_mod", "crt", "crt_pair"]
 __version__ = "0.3.2"
 
 _T = _TypeVar("_T")
@@ -2497,6 +2500,83 @@ def tonelli_shanks(n: int, p: int) -> int | None:
 
 sqrt_mod = tonelli_shanks
 
+from collections.abc import Iterable
+import math
+
+
+def _crt_pair(r1: int, m1: int, r2: int, m2: int) -> tuple[int, int] | None:
+    """Internal merge dua kongruensi (asumsi 0 <= r_i < m_i dan m_i > 0)."""
+    # Pastikan m1 >= m2 agar pow() selalu dihitung terhadap modulus lebih kecil
+    if m1 < m2:
+        r1, m1, r2, m2 = r2, m2, r1, m1
+
+    if m2 == 1:
+        return r1, m1
+
+    diff = r2 - r1
+    g = math.gcd(m1, m2)
+    if g == 1:
+        k = (diff * pow(m1, -1, m2)) % m2
+        return r1 + m1 * k, m1 * m2
+
+    if diff % g != 0:
+        return None
+
+    m2_red = m2 // g
+    if m2_red == 1:
+        return r1, m1
+
+    k = ((diff // g) * pow(m1 // g, -1, m2_red)) % m2_red
+    return r1 + m1 * k, m1 * m2_red
+
+
+def crt_pair(r1: int, m1: int, r2: int, m2: int) -> tuple[int, int] | None:
+    """Gabungkan dua kongruensi x == r1 (mod m1) dan x == r2 (mod m2).
+
+    Mendukung modulus coprime maupun non-coprime.
+    Mengembalikan (x, lcm(m1, m2)) dengan 0 <= x < lcm(m1, m2),
+    atau None jika tidak konsisten.
+    """
+    if m1 <= 0 or m2 <= 0:
+        raise ValueError("semua modulus harus bilangan bulat positif")
+    return _crt_pair(r1 % m1, m1, r2 % m2, m2)
+
+
+def crt(
+    remainders: Iterable[int],
+    moduli: Iterable[int],
+) -> tuple[int, int] | None:
+    """Chinese Remainder Theorem (mendukung moduli coprime maupun non-coprime).
+
+    Menyelesaikan sistem x == r_i (mod m_i) untuk setiap pasangan (r_i, m_i).
+    Mengembalikan (x, M) dengan 0 <= x < M dan M = lcm(moduli),
+    atau None jika sistem kongruensi tidak memiliki solusi.
+    """
+    pairs: list[tuple[int, int]] = []
+    for r, m in zip(remainders, moduli, strict=True):
+        if m <= 0:
+            raise ValueError("semua modulus harus bilangan bulat positif")
+        pairs.append((r % m, m))
+
+    if not pairs:
+        raise ValueError("remainders dan moduli tidak boleh kosong")
+
+    # Pairwise binary-tree merge: jaga ukuran operand tetap seimbang
+    while len(pairs) > 1:
+        next_pairs: list[tuple[int, int]] = []
+        it = iter(pairs)
+        for a in it:
+            b = next(it, None)
+            if b is None:
+                next_pairs.append(a)
+            else:
+                merged = _crt_pair(a[0], a[1], b[0], b[1])
+                if merged is None:
+                    return None
+                next_pairs.append(merged)
+        pairs = next_pairs
+
+    return pairs[0]
 
 def _main() -> None:
     import argparse
